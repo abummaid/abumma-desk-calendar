@@ -2,61 +2,98 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
-import type { SiteContent } from "@/data/site-content";
+import { useRouter } from "next/navigation";
+import { AdminDesignManager } from "@/components/admin-design-manager";
+import type { AdminSiteContent } from "@/types/admin";
 
-type DashboardMode = "checking" | "login" | "editing";
+type DashboardMode = "checking" | "editing" | "error";
+type TextField = Exclude<keyof AdminSiteContent, "collectionYear">;
+type ContentField = { key: TextField; label: string; multiline?: boolean; wide?: boolean };
+
+const CONTENT_SECTIONS: { number: string; heading: string; fields: ContentField[] }[] = [
+  {
+    number: "01",
+    heading: "Brand & collection",
+    fields: [
+      { key: "brandName", label: "Brand name" },
+      { key: "collectionEyebrow", label: "Collection eyebrow" },
+      { key: "collectionTitle", label: "Collection title" },
+      { key: "collectionDescription", label: "Collection description", multiline: true },
+      { key: "collectionNote", label: "Collection note", multiline: true, wide: true },
+    ],
+  },
+  {
+    number: "02",
+    heading: "Homepage hero",
+    fields: [
+      { key: "homeHeadline", label: "Homepage headline", multiline: true, wide: true },
+      { key: "homeSubtitle", label: "Homepage subtitle" },
+      { key: "heroCtaLabel", label: "Hero CTA label" },
+      { key: "heroDescription", label: "Hero description", multiline: true, wide: true },
+      { key: "heroTagline", label: "Hero tagline" },
+      { key: "heroVisualIndex", label: "Hero visual index" },
+      { key: "heroVisualCaption", label: "Hero visual caption", wide: true },
+    ],
+  },
+  {
+    number: "03",
+    heading: "About, captions & footer",
+    fields: [
+      { key: "aboutTitle", label: "About title" },
+      { key: "aboutEyebrow", label: "About eyebrow" },
+      { key: "aboutDescription", label: "About description", multiline: true, wide: true },
+      { key: "aboutCtaLabel", label: "About CTA label" },
+      { key: "calendarArtworkCaption", label: "Calendar artwork caption" },
+      { key: "calendarMaterialCaption", label: "Calendar material caption" },
+      { key: "footerTagline", label: "Footer tagline", wide: true },
+    ],
+  },
+  {
+    number: "04",
+    heading: "Navigation labels",
+    fields: [
+      { key: "navHomeLabel", label: "Home label" },
+      { key: "navCollectionLabel", label: "Collection label" },
+      { key: "navAboutLabel", label: "About label" },
+      { key: "designCtaLabel", label: "Design CTA label" },
+    ],
+  },
+];
 
 export function AdminDashboard() {
+  const router = useRouter();
   const [mode, setMode] = useState<DashboardMode>("checking");
-  const [content, setContent] = useState<SiteContent | null>(null);
-  const [password, setPassword] = useState("");
+  const [content, setContent] = useState<AdminSiteContent | null>(null);
   const [message, setMessage] = useState("");
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
     let active = true;
-    fetch("/api/admin/content")
+    fetch("/api/admin/content", { cache: "no-store" })
       .then(async (response) => {
         if (!active) return;
         if (response.ok) {
-          setContent((await response.json()) as SiteContent);
+          setContent((await response.json()) as AdminSiteContent);
           setMode("editing");
+        } else if (response.status === 401 || response.status === 403) {
+          router.replace("/admin/login");
         } else {
-          setMode("login");
+          const result = (await response.json().catch(() => ({}))) as { error?: string };
+          setMessage(result.error || "Konten Supabase belum dapat dimuat.");
+          setMode("error");
         }
       })
       .catch(() => {
         if (active) {
-          setMode("login");
           setMessage("Tidak dapat menghubungi server. Coba muat ulang halaman.");
+          setMode("error");
         }
       });
     return () => { active = false; };
-  }, []);
+  }, [router]);
 
-  async function handleLogin(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setMessage("");
-    const response = await fetch("/api/admin/session", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password }),
-    });
-    const result = (await response.json().catch(() => ({}))) as { error?: string };
-    if (!response.ok) {
-      setMessage(result.error || "Login belum berhasil.");
-      return;
-    }
-
-    const contentResponse = await fetch("/api/admin/content");
-    if (!contentResponse.ok) {
-      setMessage("Sesi berhasil, tetapi konten belum dapat dimuat.");
-      return;
-    }
-    setContent((await contentResponse.json()) as SiteContent);
-    setMode("editing");
-    setPassword("");
-    setMessage("");
+  function updateField<K extends keyof AdminSiteContent>(field: K, value: AdminSiteContent[K]) {
+    setContent((current) => current ? { ...current, [field]: value } : current);
   }
 
   async function handleSave(event: FormEvent<HTMLFormElement>) {
@@ -73,10 +110,10 @@ export function AdminDashboard() {
       const result = (await response.json().catch(() => ({}))) as { error?: string };
       if (!response.ok) {
         setMessage(result.error || "Konten belum berhasil disimpan.");
-        if (response.status === 401) setMode("login");
+        if (response.status === 401 || response.status === 403) router.replace("/admin/login");
         return;
       }
-      setMessage("Perubahan tersimpan. Halaman publik akan menampilkan konten terbaru saat dibuka ulang.");
+      setMessage("Konten tersimpan di Supabase. Website publik masih menggunakan data SQLite sampai tahap cutover disetujui.");
     } catch {
       setMessage("Koneksi terputus. Perubahan belum tersimpan.");
     } finally {
@@ -85,46 +122,23 @@ export function AdminDashboard() {
   }
 
   async function handleLogout() {
-    await fetch("/api/admin/session", { method: "DELETE" });
-    setContent(null);
-    setMode("login");
-    setMessage("Anda sudah keluar dari dashboard.");
+    try {
+      const response = await fetch("/api/admin/session", { method: "DELETE", cache: "no-store" });
+      if (!response.ok) throw new Error("Logout request failed");
+      setContent(null);
+      router.replace("/admin/login");
+      router.refresh();
+    } catch {
+      setMessage("Logout belum berhasil. Periksa koneksi lalu coba lagi.");
+    }
   }
 
   if (mode === "checking") {
     return <main className="admin-page"><p className="admin-loading">Memeriksa sesi admin…</p></main>;
   }
 
-  if (mode === "login") {
-    return (
-      <main className="admin-page">
-        <section className="admin-login" aria-labelledby="admin-login-title">
-          <Link className="admin-back" href="/">← Kembali ke website</Link>
-          <p className="eyebrow"><span className="label-rule" /> ABUMMA CONTENT STUDIO</p>
-          <h1 id="admin-login-title">Admin <em>sign in.</em></h1>
-          <p className="admin-intro">Masuk untuk mengelola teks homepage dan judul desain kalender.</p>
-          <form className="admin-form" onSubmit={handleLogin}>
-            <label htmlFor="admin-password">Password admin</label>
-            <input id="admin-password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required />
-            <button className="button button--dark" type="submit">Masuk ke dashboard <span aria-hidden="true">↗</span></button>
-            {message && <p className="admin-message" role="alert">{message}</p>}
-          </form>
-        </section>
-      </main>
-    );
-  }
-
-  if (!content) return null;
-
-  function updateField<K extends keyof Omit<SiteContent, "products">>(field: K, value: SiteContent[K]) {
-    setContent((current) => current ? { ...current, [field]: value } : current);
-  }
-
-  function updateProduct(index: number, field: "title" | "description", value: string) {
-    setContent((current) => current ? {
-      ...current,
-      products: current.products.map((product, productIndex) => productIndex === index ? { ...product, [field]: value } : product),
-    } : current);
+  if (!content) {
+    return <main className="admin-page"><p className="admin-message" role="alert">{message || "Konten belum dapat dimuat."}</p></main>;
   }
 
   return (
@@ -137,110 +151,64 @@ export function AdminDashboard() {
         <div className="admin-title-row">
           <div>
             <p className="eyebrow"><span className="label-rule" /> ABUMMA CONTENT STUDIO</p>
-            <h1>Homepage <em>content.</em></h1>
-            <p className="admin-intro">Ubah konten, lalu simpan untuk memperbarui halaman publik.</p>
+            <h1>Website <em>content.</em></h1>
+            <p className="admin-intro">Kelola konten dan desain yang tersimpan di Supabase.</p>
           </div>
-          <span className="admin-status"><i /> Tersimpan di database lokal</span>
+          <span className="admin-status"><i /> Tersimpan di Supabase</span>
         </div>
 
         <form className="admin-form" onSubmit={handleSave}>
-          <section className="admin-section" aria-labelledby="admin-brand-heading">
-            <div className="admin-section__heading"><span>01</span><h2 id="admin-brand-heading">Brand &amp; collection</h2></div>
-            <div className="admin-fields admin-fields--two">
-              <div className="admin-field">
-                <label htmlFor="brand-name">Brand name</label>
-                <input id="brand-name" value={content.brandName} onChange={(event) => updateField("brandName", event.target.value)} required />
-                <small>Tahun koleksi ditambahkan otomatis di website.</small>
-              </div>
-              <div className="admin-field">
-                <label htmlFor="collection-year">Tahun koleksi</label>
-                <input id="collection-year" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} value={content.collectionYear} onChange={(event) => updateField("collectionYear", event.target.value)} required />
-              </div>
-              <div className="admin-field">
-                <label htmlFor="collection-title">Collection title</label>
-                <input id="collection-title" value={content.collectionTitle} onChange={(event) => updateField("collectionTitle", event.target.value)} required />
-                <small>Gunakan <code>{"{year}"}</code> agar mengikuti tahun koleksi.</small>
-              </div>
-              <div className="admin-field admin-field--wide">
-                <label htmlFor="collection-description">Collection description</label>
-                <textarea id="collection-description" rows={2} value={content.collectionDescription} onChange={(event) => updateField("collectionDescription", event.target.value)} />
-              </div>
-            </div>
-          </section>
-
-          <section className="admin-section" aria-labelledby="admin-home-heading">
-            <div className="admin-section__heading"><span>02</span><h2 id="admin-home-heading">Homepage hero</h2></div>
-            <div className="admin-fields admin-fields--two">
-              <div className="admin-field admin-field--wide">
-                <label htmlFor="home-headline">Homepage headline</label>
-                <textarea id="home-headline" rows={2} value={content.homeHeadline} onChange={(event) => updateField("homeHeadline", event.target.value)} required />
-              </div>
-              <div className="admin-field">
-                <label htmlFor="home-subtitle">Homepage subtitle</label>
-                <input id="home-subtitle" value={content.homeSubtitle} onChange={(event) => updateField("homeSubtitle", event.target.value)} />
-              </div>
-              <div className="admin-field">
-                <label htmlFor="hero-cta">Hero CTA label</label>
-                <input id="hero-cta" value={content.heroCtaLabel} onChange={(event) => updateField("heroCtaLabel", event.target.value)} required />
-              </div>
-              <div className="admin-field admin-field--wide">
-                <label htmlFor="hero-description">Hero description</label>
-                <textarea id="hero-description" rows={3} value={content.heroDescription} onChange={(event) => updateField("heroDescription", event.target.value)} />
-              </div>
-              <div className="admin-field admin-field--wide">
-                <label htmlFor="hero-tagline">Hero tagline</label>
-                <input id="hero-tagline" value={content.heroTagline} onChange={(event) => updateField("heroTagline", event.target.value)} />
-              </div>
-            </div>
-          </section>
-
-          <section className="admin-section" aria-labelledby="admin-about-heading">
-            <div className="admin-section__heading"><span>03</span><h2 id="admin-about-heading">About &amp; footer</h2></div>
-            <div className="admin-fields admin-fields--two">
-              <div className="admin-field admin-field--wide">
-                <label htmlFor="about-title">About title</label>
-                <input id="about-title" value={content.aboutTitle} onChange={(event) => updateField("aboutTitle", event.target.value)} required />
-              </div>
-              <div className="admin-field admin-field--wide">
-                <label htmlFor="about-description">About description</label>
-                <textarea id="about-description" rows={4} value={content.aboutDescription} onChange={(event) => updateField("aboutDescription", event.target.value)} />
-              </div>
-              <div className="admin-field admin-field--wide">
-                <label htmlFor="footer-tagline">Footer tagline</label>
-                <input id="footer-tagline" value={content.footerTagline} onChange={(event) => updateField("footerTagline", event.target.value)} />
-              </div>
-            </div>
-          </section>
-
-          <section className="admin-section" aria-labelledby="admin-products-heading">
-            <div className="admin-section__heading"><span>04</span><h2 id="admin-products-heading">Design titles &amp; descriptions</h2></div>
-            <p className="admin-section__intro">Setiap desain memakai konstruksi produk yang sama. Ganti nama dan deskripsi tanpa mengubah source code.</p>
-            <div className="admin-products">
-              {content.products.map((product, index) => (
-                <fieldset className="admin-product" key={product.id}>
-                  <legend>DESIGN {String.fromCharCode(65 + index)}</legend>
-                  <div className="admin-fields admin-fields--two">
-                    <div className="admin-field">
-                      <label htmlFor={`${product.id}-title`}>Product title</label>
-                      <input id={`${product.id}-title`} value={product.title} onChange={(event) => updateProduct(index, "title", event.target.value)} required />
-                    </div>
-                    <div className="admin-field">
-                      <label htmlFor={`${product.id}-description`}>Product description</label>
-                      <textarea id={`${product.id}-description`} rows={2} value={product.description} onChange={(event) => updateProduct(index, "description", event.target.value)} />
-                    </div>
+          {CONTENT_SECTIONS.slice(0, 1).map((section) => (
+            <section className="admin-section" aria-labelledby={`admin-section-${section.number}`} key={section.number}>
+              <div className="admin-section__heading"><span>{section.number}</span><h2 id={`admin-section-${section.number}`}>{section.heading}</h2></div>
+              <div className="admin-fields admin-fields--two">
+                <div className="admin-field">
+                  <label htmlFor="collection-year">Tahun koleksi</label>
+                  <input id="collection-year" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} value={content.collectionYear} onChange={(event) => updateField("collectionYear", event.target.value)} required />
+                </div>
+                {section.fields.map((field) => (
+                  <div className={`admin-field${field.wide ? " admin-field--wide" : ""}`} key={field.key}>
+                    <label htmlFor={field.key}>{field.label}</label>
+                    {field.multiline
+                      ? <textarea id={field.key} rows={3} value={content[field.key]} onChange={(event) => updateField(field.key, event.target.value)} required={field.key === "brandName"} />
+                      : <input id={field.key} value={content[field.key]} onChange={(event) => updateField(field.key, event.target.value)} required={field.key === "brandName"} />}
+                    {field.key === "collectionTitle" && <small>Gunakan <code>{"{year}"}</code> agar mengikuti tahun koleksi.</small>}
                   </div>
-                </fieldset>
-              ))}
-            </div>
+                ))}
+              </div>
+            </section>
+          ))}
+
+          {CONTENT_SECTIONS.slice(1).map((section) => (
+            <section className="admin-section" aria-labelledby={`admin-section-${section.number}`} key={section.number}>
+              <div className="admin-section__heading"><span>{section.number}</span><h2 id={`admin-section-${section.number}`}>{section.heading}</h2></div>
+              <div className="admin-fields admin-fields--two">
+                {section.fields.map((field) => (
+                  <div className={`admin-field${field.wide ? " admin-field--wide" : ""}`} key={field.key}>
+                    <label htmlFor={field.key}>{field.label}</label>
+                    {field.multiline
+                      ? <textarea id={field.key} rows={3} value={content[field.key]} onChange={(event) => updateField(field.key, event.target.value)} required={field.key === "brandName"} />
+                      : <input id={field.key} value={content[field.key]} onChange={(event) => updateField(field.key, event.target.value)} required={field.key === "brandName"} />}
+                  </div>
+                ))}
+              </div>
+            </section>
+          ))}
+
+          <section className="admin-section" aria-labelledby="admin-image-heading">
+            <div className="admin-section__heading"><span>05</span><h2 id="admin-image-heading">Product image</h2></div>
+            <p className="admin-section__intro">Path hero image tetap dipertahankan. Pengelolaan gambar dan Storage belum termasuk tahap ini.</p>
           </section>
 
           <div className="admin-savebar">
             <p className="admin-message" aria-live="polite">{message}</p>
             <button className="button button--dark" type="submit" disabled={isSaving}>
-              {isSaving ? "Menyimpan…" : "Simpan perubahan"} <span aria-hidden="true">↗</span>
+              {isSaving ? "Menyimpan…" : "Simpan konten"} <span aria-hidden="true">↗</span>
             </button>
           </div>
         </form>
+
+        <AdminDesignManager />
       </div>
     </main>
   );
