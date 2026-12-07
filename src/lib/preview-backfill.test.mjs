@@ -487,3 +487,176 @@ test("non-force mode still skips existing previews after the force feature is ad
   assert.equal(result.skipped, 1);
   assert.equal(result.succeeded, 1);
 });
+
+// ── staleOnly mode (staged WebP migration) ───────────────────────────────────
+
+test("staleOnly: WebP preview is skipped even with force", async () => {
+  let generateCalled = 0;
+  const result = await processBackfillItem({
+    slot: "cover",
+    originalPath,
+    previewPath: "designs/.../cover/previews/abc.webp",
+    force: true,
+    staleOnly: true,
+    generateUpload: async () => { generateCalled++; throw new Error("must not be called"); },
+    verifyPreview: async () => true,
+    savePreviewPath: async () => {},
+    cleanupOrphan: async () => {},
+  });
+  assert.equal(result.status, "skipped");
+  assert.equal(generateCalled, 0, "an already-optimized WebP preview must never be regenerated");
+});
+
+test("staleOnly: legacy PNG preview is regenerated with force", async () => {
+  const oldPreview = "designs/.../cover/previews/old.png";
+  const newPreview = "designs/.../cover/previews/new.webp";
+  let cleaned = [];
+  const result = await processBackfillItem({
+    slot: "cover",
+    originalPath,
+    previewPath: oldPreview,
+    force: true,
+    staleOnly: true,
+    generateUpload: async () => newPreview,
+    verifyPreview: async () => true,
+    savePreviewPath: async () => {},
+    cleanupOrphan: async (pp) => { cleaned.push(pp); },
+  });
+  assert.equal(result.status, "success");
+  assert.deepEqual(cleaned, [oldPreview], "the legacy PNG preview is cleaned after the swap");
+});
+
+test("staleOnly: slot without any preview but with an original is processed", async () => {
+  const result = await processBackfillItem({
+    slot: "january",
+    originalPath,
+    previewPath: null,
+    force: true,
+    staleOnly: true,
+    generateUpload: async () => "designs/.../months/january/previews/new.webp",
+    verifyPreview: async () => true,
+    savePreviewPath: async () => {},
+    cleanupOrphan: async () => {},
+  });
+  assert.equal(result.status, "success");
+});
+
+test("staleOnly: slot without an original is still skipped", async () => {
+  const result = await processBackfillItem({
+    slot: "march",
+    originalPath: null,
+    previewPath: null,
+    force: true,
+    staleOnly: true,
+    generateUpload: async () => { throw new Error("must not be called"); },
+    verifyPreview: async () => true,
+    savePreviewPath: async () => {},
+    cleanupOrphan: async () => {},
+  });
+  assert.equal(result.status, "skipped");
+});
+
+test("force without staleOnly still regenerates a WebP preview (old behaviour)", async () => {
+  let generateCalled = 0;
+  const result = await processBackfillItem({
+    slot: "cover",
+    originalPath,
+    previewPath: "designs/.../cover/previews/already.webp",
+    force: true,
+    generateUpload: async () => { generateCalled++; return "designs/.../cover/previews/newer.webp"; },
+    verifyPreview: async () => true,
+    savePreviewPath: async () => {},
+    cleanupOrphan: async () => {},
+  });
+  assert.equal(result.status, "success");
+  assert.equal(generateCalled, 1, "force without staleOnly regenerates even optimized WebP");
+});
+
+test("staleOnly: dry-run eligibility matches live processing", async () => {
+  // WebP preview → dry-run "already-exists", live "skipped"
+  const dryWebp = await processBackfillItem({
+    slot: "cover", originalPath, previewPath: "x.webp", dryRun: true, force: true, staleOnly: true,
+    generateUpload: async () => "", verifyPreview: async () => true,
+    savePreviewPath: async () => {}, cleanupOrphan: async () => {},
+  });
+  const liveWebp = await processBackfillItem({
+    slot: "cover", originalPath, previewPath: "x.webp", force: true, staleOnly: true,
+    generateUpload: async () => { throw new Error("must not be called"); },
+    verifyPreview: async () => true, savePreviewPath: async () => {}, cleanupOrphan: async () => {},
+  });
+  assert.equal(dryWebp.status, "already-exists");
+  assert.equal(liveWebp.status, "skipped");
+
+  // PNG preview → dry-run "would-process", live "success"
+  const dryPng = await processBackfillItem({
+    slot: "cover", originalPath, previewPath: "x.png", dryRun: true, force: true, staleOnly: true,
+    generateUpload: async () => "", verifyPreview: async () => true,
+    savePreviewPath: async () => {}, cleanupOrphan: async () => {},
+  });
+  const livePng = await processBackfillItem({
+    slot: "cover", originalPath, previewPath: "x.png", force: true, staleOnly: true,
+    generateUpload: async () => "n.webp", verifyPreview: async () => true,
+    savePreviewPath: async () => {}, cleanupOrphan: async () => {},
+  });
+  assert.equal(dryPng.status, "would-process");
+  assert.equal(livePng.status, "success");
+});
+
+test("limit:1 + force + staleOnly advances to the next non-WebP slot on each request", async () => {
+  const makeSlot = (slot, previewPath) => ({
+    slot,
+    originalPath: `orig/${slot}.png`,
+    previewPath,
+    generateUpload: async () => `prev/${slot}.webp`,
+    verifyPreview: async () => true,
+    savePreviewPath: async () => {},
+    cleanupOrphan: async () => {},
+  });
+
+  // Request 1: cover is already WebP (skipped, free); january still PNG →
+  // processed (limit 1); february still PNG → not-reached.
+  const slots1 = [
+    makeSlot("cover", "prev/cover.webp"),
+    makeSlot("january", "prev/january.png"),
+    makeSlot("february", "prev/february.png"),
+  ];
+  const r1 = await backfillDesign({
+    designId, designCode, limit: 1, processedSoFar: 0, force: true, staleOnly: true,
+    slots: slots1,
+  });
+  assert.equal(r1.result.skipped, 1, "cover (already WebP) is skipped for free");
+  assert.equal(r1.result.succeeded, 1, "january is the first non-WebP slot processed");
+  assert.equal(r1.result.items[1].status, "success");
+  assert.equal(r1.result.notReached, 1, "february is beyond the limit");
+  assert.equal(r1.processedAfter, 1);
+
+  // Request 2: cover WebP (skip), january now WebP (skip), february PNG →
+  // processed. The migration advances without ever repeating a done slot.
+  const slots2 = [
+    makeSlot("cover", "prev/cover.webp"),
+    makeSlot("january", "prev/january.webp"),   // updated by request 1
+    makeSlot("february", "prev/february.png"),
+  ];
+  const r2 = await backfillDesign({
+    designId, designCode, limit: 1, processedSoFar: 0, force: true, staleOnly: true,
+    slots: slots2,
+  });
+  assert.equal(r2.result.skipped, 2, "cover and january are both already WebP");
+  assert.equal(r2.result.succeeded, 1, "february is now the first non-WebP slot");
+  assert.equal(r2.result.items[2].status, "success");
+  assert.equal(r2.result.notReached, 0);
+
+  // Request 3: everything WebP → nothing left to do.
+  const slots3 = [
+    makeSlot("cover", "prev/cover.webp"),
+    makeSlot("january", "prev/january.webp"),
+    makeSlot("february", "prev/february.webp"),
+  ];
+  const r3 = await backfillDesign({
+    designId, designCode, limit: 1, processedSoFar: 0, force: true, staleOnly: true,
+    slots: slots3,
+  });
+  assert.equal(r3.result.skipped, 3);
+  assert.equal(r3.result.succeeded, 0);
+  assert.equal(r3.result.notReached, 0);
+});

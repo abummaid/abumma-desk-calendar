@@ -35,6 +35,7 @@ const MAX_LIMIT = 20;
  *   {
  *     "dryRun": true,   // classify items without generating; default false
  *     "force": true,    // regenerate existing previews; default false
+ *     "staleOnly": true, // with force: skip previews already ending in ".webp"; default false
  *     "limit": 20       // max items to actively process; default 20, max 20
  *   }
  *
@@ -43,6 +44,11 @@ const MAX_LIMIT = 20;
  * With force: true, existing previews are regenerated: the new WebP preview
  * is uploaded and verified before the database is updated, and the old
  * preview is deleted only after the new path is referenced.
+ *
+ * Staged migration (recommended for platforms with short function timeouts):
+ * call repeatedly with { force: true, staleOnly: true, limit: 1 }. Each
+ * request processes exactly the first slot whose preview is missing or not
+ * yet WebP, so no already-migrated slot is ever repeated.
  *
  * Rules:
  *   - Admin authentication required.
@@ -68,6 +74,10 @@ export async function POST(request: Request) {
 
   const force = isBodyObject && "force" in (body as object)
     ? (body as Record<string, unknown>).force === true
+    : false;
+
+  const staleOnly = isBodyObject && "staleOnly" in (body as object)
+    ? (body as Record<string, unknown>).staleOnly === true
     : false;
 
   let limit = DEFAULT_LIMIT;
@@ -236,6 +246,7 @@ export async function POST(request: Request) {
         limit,
         processedSoFar,
         force,
+        staleOnly,
         slots,
       });
 
@@ -251,7 +262,7 @@ export async function POST(request: Request) {
   }
 
   return NextResponse.json(
-    { dryRun, force, limit, designIdFilter, ...summary },
+    { dryRun, force, staleOnly, limit, designIdFilter, ...summary },
     { headers: { "Cache-Control": "no-store" } },
   );
 }
