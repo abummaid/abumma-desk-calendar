@@ -41,7 +41,12 @@ yarn-error.log*
 .pnpm-debug.log*
 
 # local environment files and secrets
-.env*
+.env
+.env.*
+!.env.example
+
+# editor
+.vscode/
 
 # vercel
 .vercel
@@ -49,3 +54,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# internal tooling — reconciliation artefacts, audit logs, data exports
+# kept locally but excluded from the public repository
+supabase/reconciliation/

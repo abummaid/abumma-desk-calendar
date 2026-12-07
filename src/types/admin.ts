@@ -34,6 +34,7 @@ export type AdminDesign = {
   name: string;
   description: string;
   cover_image_path: string | null;
+  cover_preview_path: string | null;
   status: AdminDesignStatus;
   sort_order: number;
   theme_name: string;
@@ -43,4 +44,4 @@ export type AdminDesign = {
   updated_at: string;
 };
 
-export type AdminDesignInput = Omit<AdminDesign, "id" | "cover_image_path" | "created_at" | "updated_at">;
+export type AdminDesignInput = Omit<AdminDesign, "id" | "cover_image_path" | "cover_preview_path" | "created_at" | "updated_at">;

@@ -40,6 +40,7 @@ export type CalendarDesignRow = {
   name: string;
   description: string;
   cover_image_path: string | null;
+  cover_preview_path: string | null;
   status: "draft" | "published" | "hidden";
   sort_order: number;
   theme_name: string;
@@ -63,6 +64,18 @@ export type DesignMonthImagesRow = {
   october_image_path: string | null;
   november_image_path: string | null;
   december_image_path: string | null;
+  january_preview_image_path: string | null;
+  february_preview_image_path: string | null;
+  march_preview_image_path: string | null;
+  april_preview_image_path: string | null;
+  may_preview_image_path: string | null;
+  june_preview_image_path: string | null;
+  july_preview_image_path: string | null;
+  august_preview_image_path: string | null;
+  september_preview_image_path: string | null;
+  october_preview_image_path: string | null;
+  november_preview_image_path: string | null;
+  december_preview_image_path: string | null;
   updated_at: string;
 };
 
@@ -70,6 +83,7 @@ export type DesignPromotionalMaterialRow = {
   id: string;
   design_id: string;
   image_path: string;
+  preview_image_path: string | null;
   alt_text: string;
   sort_order: number;
   created_at: string;
@@ -98,13 +112,13 @@ const SITE_CONTENT_COLUMNS =
   "id, brand_name, collection_year, hero_image_path, home_headline, home_subtitle, hero_description, hero_cta_label, hero_tagline, hero_visual_index, hero_visual_caption, collection_eyebrow, collection_title, collection_description, collection_note, about_title, about_description, about_cta_label, about_eyebrow, calendar_artwork_caption, calendar_material_caption, nav_home_label, nav_collection_label, nav_about_label, design_cta_label, footer_tagline, created_at, updated_at";
 
 const DESIGN_COLUMNS =
-  "id, design_code, slug, name, description, cover_image_path, status, sort_order, theme_name, accent_color, paper_color, created_at, updated_at";
+  "id, design_code, slug, name, description, cover_image_path, cover_preview_path, status, sort_order, theme_name, accent_color, paper_color, created_at, updated_at";
 
 const MONTH_IMAGE_COLUMNS =
-  "design_id, january_image_path, february_image_path, march_image_path, april_image_path, may_image_path, june_image_path, july_image_path, august_image_path, september_image_path, october_image_path, november_image_path, december_image_path, updated_at";
+  "design_id, january_image_path, february_image_path, march_image_path, april_image_path, may_image_path, june_image_path, july_image_path, august_image_path, september_image_path, october_image_path, november_image_path, december_image_path, january_preview_image_path, february_preview_image_path, march_preview_image_path, april_preview_image_path, may_preview_image_path, june_preview_image_path, july_preview_image_path, august_preview_image_path, september_preview_image_path, october_preview_image_path, november_preview_image_path, december_preview_image_path, updated_at";
 
 const PROMOTIONAL_MATERIAL_COLUMNS =
-  "id, design_id, image_path, alt_text, sort_order, created_at";
+  "id, design_id, image_path, preview_image_path, alt_text, sort_order, created_at";
 
 /** Read the editable public site copy. RLS allows public reads on this table. */
 export async function getSiteContent(): Promise<SiteContentRow | null> {
@@ -174,6 +188,7 @@ export async function listPublishedDesigns(
     .eq("status", "published")
     .order("sort_order", { ascending: true })
     .order("name", { ascending: true })
+    .order("design_code", { ascending: true })
     .range(offset, end)
     .overrideTypes<CalendarDesignRow[], { merge: false }>();
 
@@ -239,6 +254,18 @@ export async function getPublishedMonthImagesBySlug(
     october_image_path: data.october_image_path,
     november_image_path: data.november_image_path,
     december_image_path: data.december_image_path,
+    january_preview_image_path: data.january_preview_image_path,
+    february_preview_image_path: data.february_preview_image_path,
+    march_preview_image_path: data.march_preview_image_path,
+    april_preview_image_path: data.april_preview_image_path,
+    may_preview_image_path: data.may_preview_image_path,
+    june_preview_image_path: data.june_preview_image_path,
+    july_preview_image_path: data.july_preview_image_path,
+    august_preview_image_path: data.august_preview_image_path,
+    september_preview_image_path: data.september_preview_image_path,
+    october_preview_image_path: data.october_preview_image_path,
+    november_preview_image_path: data.november_preview_image_path,
+    december_preview_image_path: data.december_preview_image_path,
     updated_at: data.updated_at,
   };
 }
@@ -267,6 +294,7 @@ export async function listPublishedPromotionalMaterialsBySlug(
     id: material.id,
     design_id: material.design_id,
     image_path: material.image_path,
+    preview_image_path: material.preview_image_path,
     alt_text: material.alt_text,
     sort_order: material.sort_order,
     created_at: material.created_at,

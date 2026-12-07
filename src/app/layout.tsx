@@ -1,7 +1,5 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import { brandWithYear } from "@/data/site-content";
-import { readCachedSiteContent } from "@/lib/content-database";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -14,13 +12,10 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-export async function generateMetadata(): Promise<Metadata> {
-  const content = await readCachedSiteContent();
-  return {
-    title: brandWithYear(content),
-    description: content.heroDescription || "Thoughtfully designed for the everyday moments that matter.",
-  };
-}
+export const metadata: Metadata = {
+  title: "Abumma Desk Calendar 2027",
+  description: "Thoughtfully designed mini calendars to bring beauty, clarity, and inspiration to your everyday moments.",
+};
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (

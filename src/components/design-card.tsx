@@ -5,25 +5,31 @@ type DesignCardProps = {
   design: CalendarDesign;
   title: string;
   description: string;
-  index: number;
   brandName: string;
   year: string;
   ctaLabel: string;
+  calendarMaterialCaption?: string;
+  coverImageUrl?: string | null;
+  detailHref?: string;
 };
 
-export function DesignCard({ design, title, description, index, brandName, year, ctaLabel }: DesignCardProps) {
+export function DesignCard({ design, title, description, brandName, year, ctaLabel, calendarMaterialCaption, coverImageUrl, detailHref }: DesignCardProps) {
   return (
     <article className="design-card" id={design.id}>
-      <CalendarArtwork design={design} brandName={brandName} year={year} />
+      <CalendarArtwork design={design} brandName={brandName} year={year} calendarMaterialCaption={calendarMaterialCaption} coverImageUrl={coverImageUrl} designName={title} />
       <div className="design-card__meta">
         <div>
-          <p className="eyebrow design-card__code">{design.code} <span>· CONCEPT {String(index + 1).padStart(2, "0")}</span></p>
+          <p className="eyebrow design-card__code">{design.code}</p>
           <h3>{title || design.code}</h3>
-          <p className="design-card__description">{description || "Details coming soon."}</p>
+          {description && <p className="design-card__description">{description}</p>}
         </div>
-        <a className="text-link" href={`#${design.id}-art`} aria-label={`View ${design.code} preview`}>
-          {ctaLabel} <span aria-hidden="true">↗</span>
-        </a>
+        {detailHref ? (
+          <a className="text-link" href={detailHref} aria-label={`${ctaLabel}: ${title}`}>
+            {ctaLabel} <span aria-hidden="true">↗</span>
+          </a>
+        ) : (
+          <span className="text-link" aria-disabled="true">{ctaLabel}</span>
+        )}
       </div>
       <span className="design-card__anchor" id={`${design.id}-art`} aria-hidden="true" />
     </article>

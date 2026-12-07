@@ -1,27 +1,26 @@
 import type { CSSProperties } from "react";
 import type { CalendarDesign } from "@/data/collection";
 import { brandMark } from "@/data/site-content";
+import { PublicSignedImage } from "@/components/public-signed-image";
 
 type CalendarArtworkProps = {
   design: CalendarDesign;
   brandName: string;
   year: string;
+  calendarMaterialCaption?: string;
+  coverImageUrl?: string | null;
+  designName?: string;
 };
 
 const weekdays = ["M", "T", "W", "T", "F", "S", "S"];
 
-export function CalendarArtwork({ design, brandName, year }: CalendarArtworkProps) {
+function CalendarPlaceholder({ brandName, year, calendarMaterialCaption }: Pick<CalendarArtworkProps, "brandName" | "year" | "calendarMaterialCaption">) {
   const numericYear = Number(year) || 2027;
   const dayOffset = (new Date(numericYear, 0, 1).getDay() + 6) % 7;
   const dates = Array.from({ length: 42 }, (_, index) => index - dayOffset + 1);
 
   return (
-    <div
-      className={`artwork artwork--${design.tone}`}
-      style={{ "--art-accent": design.accent, "--art-paper": design.paper } as CSSProperties}
-      role="img"
-      aria-label={`${brandName} ${year}, ${design.code} paper-stack calendar on a paper stand`}
-    >
+    <>
       <div className="artwork__shadow" />
       <div className="product-object">
         <div className="paper-stand" aria-hidden="true">
@@ -45,11 +44,34 @@ export function CalendarArtwork({ design, brandName, year }: CalendarArtworkProp
                 </span>
               ))}
             </div>
-            <div className="calendar-cover__foot"><span>ART CARTON · 260 GSM</span><span>01 / 12</span></div>
+            <div className="calendar-cover__foot"><span>{calendarMaterialCaption || "ART CARTON · 260 GSM"}</span><span>01 / 12</span></div>
           </div>
         </div>
       </div>
       <span className="artwork__caption">PAPER STACK · PAPER STAND</span>
+    </>
+  );
+}
+
+export function CalendarArtwork({ design, brandName, year, calendarMaterialCaption, coverImageUrl, designName }: CalendarArtworkProps) {
+  return (
+    <div
+      className={`artwork artwork--${design.tone}`}
+      style={{ "--art-accent": design.accent, "--art-paper": design.paper } as CSSProperties}
+      role="img"
+      aria-label={`${brandName} ${year}, ${designName || design.code} calendar preview`}
+    >
+      {coverImageUrl ? (
+        <PublicSignedImage
+          src={coverImageUrl}
+          alt=""
+          sizes="(max-width: 720px) 90vw, (max-width: 1050px) 44vw, 30vw"
+          imageStyle={{ objectFit: "contain", padding: "16px" }}
+          fallback={<CalendarPlaceholder brandName={brandName} year={year} calendarMaterialCaption={calendarMaterialCaption} />}
+        />
+      ) : (
+        <CalendarPlaceholder brandName={brandName} year={year} calendarMaterialCaption={calendarMaterialCaption} />
+      )}
     </div>
   );
 }

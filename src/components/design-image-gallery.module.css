@@ -1,0 +1,55 @@
+.monthGrid,
+.promoGrid {
+  display: grid;
+  gap: 24px;
+}
+
+.monthGrid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.promoGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.monthItem, .promoItem { min-width: 0; }
+.itemLabel { margin: 0 0 10px; color: #81786e; font-size: 10px; letter-spacing: .13em; text-transform: uppercase; }
+
+.imageButton,
+.placeholder {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+  border: 1px solid #ded7cc;
+  background: #f0ece3;
+}
+
+.imageButton { padding: 0; cursor: zoom-in; }
+.imageButton img { object-fit: contain; padding: 8px; }
+.imageButton:focus-visible, .closeButton:focus-visible { outline: 2px solid #68765d; outline-offset: 3px; }
+.zoomHint { position: absolute; right: 8px; bottom: 8px; padding: 5px 8px; background: rgba(48, 46, 42, .82); color: white; font-size: 10px; letter-spacing: .04em; opacity: 0; transition: opacity .18s ease; }
+.imageButton:hover .zoomHint, .imageButton:focus-visible .zoomHint { opacity: 1; }
+
+.placeholder { display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 9px; padding: 14px; color: #81786e; text-align: center; font-size: 11px; line-height: 1.6; }
+.placeholderMark { color: #a69b8e; font-family: Georgia, serif; font-size: 27px; line-height: 1; }
+
+.dialog { width: min(92vw, 980px); max-width: 92vw; max-height: 92dvh; padding: 0; border: 1px solid #d8d0c4; background: #f7f5ef; color: #302e2a; }
+.dialog::backdrop { background: rgba(34, 32, 29, .78); }
+.dialogContent { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 12px; max-height: 92dvh; padding: 16px; }
+.closeButton { justify-self: end; display: inline-flex; align-items: center; gap: 10px; padding: 8px 12px; border: 1px solid #bdb3a6; background: transparent; color: #302e2a; font: inherit; font-size: 12px; cursor: pointer; }
+.closeButton span { font-size: 18px; line-height: .8; }
+.largeImage { position: relative; min-height: min(68dvh, 720px); }
+.largeImage img { object-fit: contain; }
+.dialogContent p { margin: 0; color: #625c53; font-size: 12px; }
+
+@media (max-width: 1050px) {
+  .monthGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .promoGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 700px) {
+  .monthGrid, .promoGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 17px 13px; }
+  .itemLabel { font-size: 9px; }
+  .dialogContent { padding: 10px; }
+  .largeImage { min-height: 58dvh; }
+}
+
+@media (max-width: 380px) {
+  .monthGrid, .promoGrid { grid-template-columns: 1fr; }
+}

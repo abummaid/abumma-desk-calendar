@@ -1,13 +1,15 @@
 import "server-only";
 
 import { NextResponse } from "next/server";
-import { getAdminSession, type AdminSupabaseClient } from "@/lib/supabase/admin";
+import { getAdminSession, type AdminSessionTimingStage, type AdminSupabaseClient } from "@/lib/supabase/admin";
 
-export async function requireAdminApiClient(): Promise<
+export async function requireAdminApiClient(
+  onTiming?: (stage: AdminSessionTimingStage, durationMs: number) => void,
+): Promise<
   | { client: AdminSupabaseClient; response: null }
   | { client: null; response: NextResponse }
 > {
-  const session = await getAdminSession();
+  const session = await getAdminSession(onTiming);
   if (session.access === "admin") return { client: session.client, response: null };
 
   if (session.access === "unavailable") {

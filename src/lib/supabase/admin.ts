@@ -6,18 +6,41 @@ export type AdminSessionCheck =
   | { access: "admin"; client: AdminSupabaseClient }
   | { access: Exclude<AdminAccess, "admin">; client: null };
 
+export type AdminSessionTimingStage = "identity" | "membership";
+
 /** Verify identity and admin_users membership and return this request's client. */
-export async function getAdminSession(): Promise<AdminSessionCheck> {
+export async function getAdminSession(
+  onTiming?: (stage: AdminSessionTimingStage, durationMs: number) => void,
+): Promise<AdminSessionCheck> {
   try {
-    const supabase = await createClient();
-    const { data: claimsData, error: claimsError } = await supabase.auth.getClaims();
+    const identityStartedAt = performance.now();
+    let supabase: AdminSupabaseClient;
+    let claimsData: Awaited<ReturnType<AdminSupabaseClient["auth"]["getClaims"]>>["data"];
+    let claimsError: Awaited<ReturnType<AdminSupabaseClient["auth"]["getClaims"]>>["error"];
+    try {
+      supabase = await createClient();
+      const claimsResult = await supabase.auth.getClaims();
+      claimsData = claimsResult.data;
+      claimsError = claimsResult.error;
+    } finally {
+      onTiming?.("identity", performance.now() - identityStartedAt);
+    }
     const userId = claimsData?.claims?.sub;
 
     if (claimsError || typeof userId !== "string" || userId.length === 0) {
       return { access: "unauthenticated", client: null };
     }
 
-    const { data: isAdmin, error: membershipError } = await supabase.rpc("is_abumma_admin");
+    const membershipStartedAt = performance.now();
+    let isAdmin: boolean | null;
+    let membershipError: { message: string } | null;
+    try {
+      const membershipResult = await supabase.rpc("is_abumma_admin");
+      isAdmin = membershipResult.data;
+      membershipError = membershipResult.error;
+    } finally {
+      onTiming?.("membership", performance.now() - membershipStartedAt);
+    }
     if (membershipError) return { access: "unavailable", client: null };
     return isAdmin === true
       ? { access: "admin", client: supabase }

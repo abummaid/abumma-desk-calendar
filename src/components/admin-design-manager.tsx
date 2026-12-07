@@ -1,10 +1,16 @@
 "use client";
 
+import Image from "next/image";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
+import { AdminMonthlyImageManager } from "@/components/admin-monthly-image-manager";
+import { AdminPromotionalMaterialsPanel } from "@/components/admin-promotional-materials-panel";
+import { CALENDAR_IMAGE_EXTENSIONS, validateCalendarImageFile } from "@/lib/image-validation";
 import type { AdminDesign, AdminDesignInput, AdminDesignStatus } from "@/types/admin";
 
 const PAGE_SIZE = 25;
+const STORAGE_BUCKET = "abumma-calendar-assets";
 
 type DesignForm = AdminDesignInput;
 
@@ -33,7 +39,28 @@ export function AdminDesignManager() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [message, setMessage] = useState("");
+  const [selectedCoverFile, setSelectedCoverFile] = useState<File | null>(null);
+  const [localCoverPreview, setLocalCoverPreview] = useState<string | null>(null);
+  const [savedCoverPath, setSavedCoverPath] = useState<string | null>(null);
+  const [savedCoverUrl, setSavedCoverUrl] = useState<string | null>(null);
+  const [coverMessage, setCoverMessage] = useState("");
+  const [isLoadingCover, setIsLoadingCover] = useState(false);
+  const [isUploadingCover, setIsUploadingCover] = useState(false);
+  const [selectedJanuaryFile, setSelectedJanuaryFile] = useState<File | null>(null);
+  const [localJanuaryPreview, setLocalJanuaryPreview] = useState<string | null>(null);
+  const [savedJanuaryPath, setSavedJanuaryPath] = useState<string | null>(null);
+  const [savedJanuaryUrl, setSavedJanuaryUrl] = useState<string | null>(null);
+  const [januaryPreviewError, setJanuaryPreviewError] = useState("");
+  const [isRefreshingJanuaryPreview, setIsRefreshingJanuaryPreview] = useState(false);
+  const [januaryMessage, setJanuaryMessage] = useState("");
+  const [isLoadingJanuary, setIsLoadingJanuary] = useState(false);
+  const [isUploadingJanuary, setIsUploadingJanuary] = useState(false);
   const editorRef = useRef<HTMLFormElement>(null);
+  const coverInputRef = useRef<HTMLInputElement>(null);
+  const localCoverPreviewRef = useRef<string | null>(null);
+  const januaryInputRef = useRef<HTMLInputElement>(null);
+  const localJanuaryPreviewRef = useRef<string | null>(null);
+  const januaryAutoRefreshUsedRef = useRef(false);
 
   const hasUnsavedChanges = editingOriginal !== null
     && Object.keys(editingOriginal).some((key) => {
@@ -47,6 +74,123 @@ export function AdminDesignManager() {
       editorRef.current?.scrollIntoView({ behavior, block: "start" });
     }
   }, [editingId]);
+
+  useEffect(() => () => {
+    if (localCoverPreviewRef.current) URL.revokeObjectURL(localCoverPreviewRef.current);
+    if (localJanuaryPreviewRef.current) URL.revokeObjectURL(localJanuaryPreviewRef.current);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (!editingId) return () => { active = false; };
+
+    async function loadCoverPreview() {
+      try {
+        const response = await fetch(`/api/admin/designs/${editingId}/cover`, { cache: "no-store" });
+        const result = (await response.json().catch(() => ({}))) as {
+          coverImagePath?: string | null;
+          signedUrl?: string | null;
+          error?: string;
+        };
+        if (!active) return;
+        if (response.status === 401 || response.status === 403) {
+          router.replace("/admin/login");
+          return;
+        }
+        if (!response.ok) {
+          setCoverMessage(result.error || "Preview cover tersimpan belum dapat dimuat.");
+          return;
+        }
+        setSavedCoverPath(result.coverImagePath ?? null);
+        setSavedCoverUrl(result.signedUrl ?? null);
+      } catch {
+        if (active) setCoverMessage("Preview cover tersimpan belum dapat dimuat.");
+      } finally {
+        if (active) setIsLoadingCover(false);
+      }
+    }
+
+    void loadCoverPreview();
+    return () => { active = false; };
+  }, [editingId, router]);
+
+  useEffect(() => {
+    let active = true;
+    if (!editingId) return () => { active = false; };
+
+    async function loadJanuaryPreview() {
+      setIsLoadingJanuary(true);
+      try {
+        const response = await fetch(`/api/admin/designs/${editingId}/months/january`, { cache: "no-store" });
+        const result = (await response.json().catch(() => ({}))) as {
+          imagePath?: string | null;
+          signedUrl?: string | null;
+          error?: string;
+        };
+        if (!active) return;
+        if (response.status === 401 || response.status === 403) {
+          router.replace("/admin/login");
+          return;
+        }
+        if (!response.ok) {
+          setJanuaryMessage(result.error || "Preview gambar Januari belum dapat dimuat.");
+          return;
+        }
+        setSavedJanuaryPath(result.imagePath ?? null);
+        setSavedJanuaryUrl(result.signedUrl ?? null);
+        setJanuaryPreviewError("");
+        januaryAutoRefreshUsedRef.current = false;
+      } catch {
+        if (active) setJanuaryMessage("Preview gambar Januari belum dapat dimuat.");
+      } finally {
+        if (active) setIsLoadingJanuary(false);
+      }
+    }
+
+    void loadJanuaryPreview();
+    return () => { active = false; };
+  }, [editingId, router]);
+
+  async function refreshJanuaryPreview(manual = false) {
+    if (manual) januaryAutoRefreshUsedRef.current = false;
+    setIsRefreshingJanuaryPreview(true);
+    setJanuaryPreviewError("");
+
+    try {
+      const response = await fetch(`/api/admin/designs/${editingId}/months/january`, { cache: "no-store" });
+      const result = (await response.json().catch(() => ({}))) as {
+        imagePath?: string | null;
+        signedUrl?: string | null;
+        error?: string;
+      };
+      if (response.status === 401 || response.status === 403) {
+        router.replace("/admin/login");
+        throw new Error("Sesi Admin tidak aktif.");
+      }
+      if (!response.ok || !result.imagePath || !result.signedUrl) {
+        throw new Error(result.error || "Tautan preview belum dapat diperbarui.");
+      }
+      setSavedJanuaryPath(result.imagePath);
+      setSavedJanuaryUrl(result.signedUrl);
+    } catch {
+      setJanuaryPreviewError("Preview belum dapat dimuat. Coba muat ulang.");
+    } finally {
+      setIsRefreshingJanuaryPreview(false);
+    }
+  }
+
+  function handleJanuaryPreviewError() {
+    if (localJanuaryPreview) {
+      setJanuaryPreviewError("Preview file lokal tidak dapat ditampilkan.");
+      return;
+    }
+    if (januaryAutoRefreshUsedRef.current) {
+      setJanuaryPreviewError("Preview gambar tersimpan tidak dapat dimuat.");
+      return;
+    }
+    januaryAutoRefreshUsedRef.current = true;
+    void refreshJanuaryPreview();
+  }
 
   const loadDesigns = useCallback(async () => {
     try {
@@ -113,9 +257,24 @@ export function AdminDesignManager() {
     setEditingOriginal(null);
     setForm(emptyDesign(total + 1));
     setMessage("");
+    setSelectedCoverFile(null);
+    setSavedCoverPath(null);
+    setSavedCoverUrl(null);
+    setCoverMessage("");
+    setIsLoadingCover(false);
+    clearLocalCoverPreview();
+    setSelectedJanuaryFile(null);
+    setSavedJanuaryPath(null);
+    setSavedJanuaryUrl(null);
+    setJanuaryMessage("");
+    setJanuaryPreviewError("");
+    januaryAutoRefreshUsedRef.current = false;
+    setIsLoadingJanuary(false);
+    clearLocalJanuaryPreview();
   }
 
   function startEditing(design: AdminDesign) {
+    const changingDesign = design.id !== editingId;
     const values: DesignForm = {
       design_code: design.design_code,
       slug: design.slug,
@@ -131,6 +290,233 @@ export function AdminDesignManager() {
     setEditingOriginal(values);
     setForm(values);
     setMessage("");
+    setCoverMessage("");
+    if (changingDesign) {
+      setSelectedCoverFile(null);
+      setIsLoadingCover(true);
+      clearLocalCoverPreview();
+      setSavedCoverPath(null);
+      setSavedCoverUrl(null);
+      setSelectedJanuaryFile(null);
+      setIsLoadingJanuary(true);
+      setSavedJanuaryPath(null);
+      setSavedJanuaryUrl(null);
+      setJanuaryPreviewError("");
+      setIsRefreshingJanuaryPreview(false);
+      januaryAutoRefreshUsedRef.current = false;
+      setJanuaryMessage("");
+      clearLocalJanuaryPreview();
+    }
+  }
+
+  function clearLocalCoverPreview() {
+    if (localCoverPreviewRef.current) URL.revokeObjectURL(localCoverPreviewRef.current);
+    localCoverPreviewRef.current = null;
+    setLocalCoverPreview(null);
+  }
+
+  function clearLocalJanuaryPreview() {
+    if (localJanuaryPreviewRef.current) URL.revokeObjectURL(localJanuaryPreviewRef.current);
+    localJanuaryPreviewRef.current = null;
+    setLocalJanuaryPreview(null);
+  }
+
+  async function selectCoverFile(file: File | null) {
+    setCoverMessage("");
+    if (!file) {
+      clearLocalCoverPreview();
+      setSelectedCoverFile(null);
+      return;
+    }
+
+    try {
+      const validationMessage = await validateCalendarImageFile(file);
+      if (validationMessage) {
+        clearLocalCoverPreview();
+        setSelectedCoverFile(null);
+        setCoverMessage(validationMessage);
+        return;
+      }
+      clearLocalCoverPreview();
+      const previewUrl = URL.createObjectURL(file);
+      localCoverPreviewRef.current = previewUrl;
+      setLocalCoverPreview(previewUrl);
+      setSelectedCoverFile(file);
+      setCoverMessage("Preview siap. File belum diunggah.");
+    } catch {
+      clearLocalCoverPreview();
+      setSelectedCoverFile(null);
+      setCoverMessage("File gambar tidak dapat dibaca.");
+    }
+  }
+
+  async function selectJanuaryFile(file: File | null) {
+    setJanuaryMessage("");
+    setJanuaryPreviewError("");
+    januaryAutoRefreshUsedRef.current = false;
+    if (!file) {
+      clearLocalJanuaryPreview();
+      setSelectedJanuaryFile(null);
+      return;
+    }
+
+    try {
+      const validationMessage = await validateCalendarImageFile(file, "gambar Januari");
+      if (validationMessage) {
+        clearLocalJanuaryPreview();
+        setSelectedJanuaryFile(null);
+        setJanuaryMessage(validationMessage);
+        return;
+      }
+      clearLocalJanuaryPreview();
+      const previewUrl = URL.createObjectURL(file);
+      localJanuaryPreviewRef.current = previewUrl;
+      setLocalJanuaryPreview(previewUrl);
+      setSelectedJanuaryFile(file);
+      setJanuaryPreviewError("");
+      januaryAutoRefreshUsedRef.current = false;
+      setJanuaryMessage("Preview siap. File belum diunggah.");
+    } catch {
+      clearLocalJanuaryPreview();
+      setSelectedJanuaryFile(null);
+      setJanuaryMessage("File gambar tidak dapat dibaca.");
+    }
+  }
+
+  async function cleanUpCoverCandidate(designId: string, path: string) {
+    try {
+      await fetch(`/api/admin/designs/${designId}/cover-cleanup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path }),
+      });
+    } catch {
+      // The protected endpoint rechecks every database reference before removal.
+      // If it cannot be reached, the unreferenced object can be reconciled later.
+    }
+  }
+
+  async function cleanUpJanuaryCandidate(designId: string, path: string) {
+    try {
+      await fetch(`/api/admin/designs/${designId}/months/january/cleanup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path }),
+      });
+    } catch {
+      // The protected endpoint confirms no database reference before removal.
+    }
+  }
+
+  async function uploadCover() {
+    if (!editingId || !selectedCoverFile || isUploadingCover) return;
+
+    const designId = editingId;
+    const file = selectedCoverFile;
+    const extension = CALENDAR_IMAGE_EXTENSIONS[file.type];
+    const path = `designs/${designId}/cover/${crypto.randomUUID()}.${extension}`;
+    setIsUploadingCover(true);
+    setCoverMessage("");
+
+    try {
+      const supabase = createClient();
+      const { error: uploadError } = await supabase.storage
+        .from(STORAGE_BUCKET)
+        .upload(path, file, { cacheControl: "60", contentType: file.type, upsert: false });
+
+      if (uploadError) {
+        await cleanUpCoverCandidate(designId, path);
+        setCoverMessage("Cover belum berhasil diunggah. Periksa koneksi dan coba lagi.");
+        return;
+      }
+
+      const response = await fetch(`/api/admin/designs/${designId}/cover`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path }),
+      });
+      const result = (await response.json().catch(() => ({}))) as {
+        design?: AdminDesign;
+        signedUrl?: string;
+        error?: string;
+      };
+
+      if (!response.ok || !result.design || !result.signedUrl) {
+        await cleanUpCoverCandidate(designId, path);
+        if (response.status === 401 || response.status === 403) router.replace("/admin/login");
+        setCoverMessage(result.error || "Cover belum berhasil disimpan ke desain.");
+        return;
+      }
+
+      setSavedCoverPath(result.design.cover_image_path);
+      setSavedCoverUrl(result.signedUrl);
+      clearLocalCoverPreview();
+      setSelectedCoverFile(null);
+      if (coverInputRef.current) coverInputRef.current.value = "";
+      await loadDesigns();
+      setCoverMessage(`${result.design.design_code} · cover berhasil disimpan. File cover sebelumnya tetap dipertahankan.`);
+    } catch {
+      await cleanUpCoverCandidate(designId, path);
+      setCoverMessage("Koneksi terputus. Cover belum dapat dipastikan tersimpan.");
+    } finally {
+      setIsUploadingCover(false);
+    }
+  }
+
+  async function uploadJanuaryImage() {
+    if (!editingId || !selectedJanuaryFile || isUploadingJanuary) return;
+
+    const designId = editingId;
+    const file = selectedJanuaryFile;
+    const extension = CALENDAR_IMAGE_EXTENSIONS[file.type];
+    const path = `designs/${designId}/months/january/${crypto.randomUUID()}.${extension}`;
+    setIsUploadingJanuary(true);
+    setJanuaryMessage("");
+
+    try {
+      const supabase = createClient();
+      const { error: uploadError } = await supabase.storage
+        .from(STORAGE_BUCKET)
+        .upload(path, file, { cacheControl: "60", contentType: file.type, upsert: false });
+
+      if (uploadError) {
+        await cleanUpJanuaryCandidate(designId, path);
+        setJanuaryMessage("Gambar Januari belum berhasil diunggah. Periksa koneksi dan coba lagi.");
+        return;
+      }
+
+      const response = await fetch(`/api/admin/designs/${designId}/months/january`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path }),
+      });
+      const result = (await response.json().catch(() => ({}))) as {
+        imagePath?: string;
+        signedUrl?: string;
+        error?: string;
+      };
+
+      if (!response.ok || !result.imagePath || !result.signedUrl) {
+        await cleanUpJanuaryCandidate(designId, path);
+        if (response.status === 401 || response.status === 403) router.replace("/admin/login");
+        setJanuaryMessage(result.error || "Gambar Januari belum berhasil disimpan.");
+        return;
+      }
+
+      setSavedJanuaryPath(result.imagePath);
+      setSavedJanuaryUrl(result.signedUrl);
+      setJanuaryPreviewError("");
+      januaryAutoRefreshUsedRef.current = false;
+      clearLocalJanuaryPreview();
+      setSelectedJanuaryFile(null);
+      if (januaryInputRef.current) januaryInputRef.current.value = "";
+      setJanuaryMessage("Gambar Januari berhasil disimpan. File sebelumnya tetap dipertahankan.");
+    } catch {
+      await cleanUpJanuaryCandidate(designId, path);
+      setJanuaryMessage("Koneksi terputus. Gambar Januari belum dapat dipastikan tersimpan.");
+    } finally {
+      setIsUploadingJanuary(false);
+    }
   }
 
   async function saveDesign(event: FormEvent<HTMLFormElement>) {
@@ -252,7 +638,7 @@ export function AdminDesignManager() {
               </p>
             )}
           </div>
-          {editingId && <button className="admin-text-button" type="button" onClick={startNewDesign}>Batal</button>}
+          {editingId && <button className="admin-text-button" type="button" onClick={startNewDesign} disabled={isUploadingCover}>Batal</button>}
         </div>
         <div className="admin-fields admin-fields--two">
           <div className="admin-field">
@@ -297,12 +683,166 @@ export function AdminDesignManager() {
             <input id="design-paper" type="color" value={form.paper_color} onChange={(event) => updateField("paper_color", event.target.value)} />
           </div>
         </div>
+        {editingId && (
+          <section className="admin-design-cover" aria-labelledby="design-cover-heading">
+            <div className="admin-design-cover__heading">
+              <div>
+                <h4 id="design-cover-heading">Cover image</h4>
+                <p>Preview file sebelum diunggah. Mengganti cover tidak menghapus file lama.</p>
+              </div>
+              <span>{savedCoverPath ? "Cover tersimpan" : "Belum ada cover"}</span>
+            </div>
+            <div className="admin-design-cover__body">
+              <div className="admin-design-cover__preview" aria-live="polite">
+                {localCoverPreview || savedCoverUrl ? (
+                  <Image
+                    src={localCoverPreview || savedCoverUrl || ""}
+                    alt={`Preview cover ${form.design_code} — ${form.name}`}
+                    width={480}
+                    height={600}
+                    unoptimized
+                  />
+                ) : (
+                  <p>{isLoadingCover ? "Memuat cover…" : savedCoverPath ? "Preview cover belum tersedia." : "Pilih gambar cover untuk melihat preview."}</p>
+                )}
+              </div>
+              <div className="admin-design-cover__controls">
+                <div className={`admin-cover-picker${isUploadingCover ? " admin-cover-picker--disabled" : ""}`}>
+                  <input
+                    ref={coverInputRef}
+                    id="design-cover-file"
+                    className="admin-cover-picker__input"
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/avif"
+                    aria-describedby="cover-file-help"
+                    disabled={isUploadingCover}
+                    onChange={(event) => {
+                      const file = event.currentTarget.files?.[0] ?? null;
+                      event.currentTarget.value = "";
+                      void selectCoverFile(file);
+                    }}
+                  />
+                  <label className="admin-cover-picker__ribbon" htmlFor="design-cover-file">
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                      <rect x="3" y="4" width="13" height="16" rx="1.5" />
+                      <circle cx="7.5" cy="9" r="1.5" />
+                      <path d="m4 17 4-4 3 3 2-2 3 3M19 6v7M15.5 9.5h7" />
+                    </svg>
+                    <span>PILIH FILE GAMBAR</span>
+                    <span className="admin-cover-picker__arrow" aria-hidden="true">↗</span>
+                  </label>
+                </div>
+                <small id="cover-file-help">JPEG, PNG, WebP, AVIF · Maksimal 10 MB</small>
+                <small>Gambar asli tidak diubah.</small>
+                {selectedCoverFile && <span className="admin-design-cover__filename">{selectedCoverFile.name}</span>}
+                <button
+                  className="button button--dark"
+                  type="button"
+                  onClick={() => void uploadCover()}
+                  disabled={!selectedCoverFile || isUploadingCover || isLoadingCover}
+                >
+                  {isUploadingCover ? "Mengunggah cover…" : savedCoverPath ? "Ganti & simpan cover" : "Unggah & simpan cover"}
+                  <span aria-hidden="true">↗</span>
+                </button>
+                {coverMessage && <p className="admin-message" role="status" aria-live="polite">{coverMessage}</p>}
+              </div>
+            </div>
+          </section>
+        )}
+        {editingId && (
+          <section className="admin-monthly-images" aria-labelledby="monthly-images-heading">
+            <div className="admin-design-cover__heading">
+              <div>
+                <h4 id="monthly-images-heading">Monthly calendar images</h4>
+                <p>Kelola artwork setiap bulan secara terpisah. Preview lokal muncul sebelum file diunggah.</p>
+              </div>
+            </div>
+            <div className="admin-monthly-grid">
+              <article className="admin-monthly-card" aria-labelledby="monthly-january-title">
+                <div className="admin-monthly-card__heading">
+                  <h5 id="monthly-january-title"><span>01</span> January</h5>
+                  <span className="admin-monthly-card__status">
+                    {isLoadingJanuary ? "Memuat…" : selectedJanuaryFile ? "Preview siap" : savedJanuaryPath ? "Gambar tersimpan" : "Belum ada gambar"}
+                  </span>
+                </div>
+                <div className="admin-monthly-card__preview" aria-live="polite">
+                  {(localJanuaryPreview || savedJanuaryUrl) && !januaryPreviewError && !isRefreshingJanuaryPreview ? (
+                    <Image
+                      src={localJanuaryPreview || savedJanuaryUrl || ""}
+                      alt={`Preview kalender Januari ${form.name}`}
+                      width={480}
+                      height={600}
+                      unoptimized
+                      onError={handleJanuaryPreviewError}
+                      onLoad={() => setJanuaryPreviewError("")}
+                    />
+                  ) : (
+                    <div className="admin-monthly-card__placeholder">
+                      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                        <rect x="3" y="4" width="13" height="16" rx="1.5" />
+                        <circle cx="7.5" cy="9" r="1.5" />
+                        <path d="m4 17 4-4 3 3 2-2 3 3M19 6v7M15.5 9.5h7" />
+                      </svg>
+                      <span>{isRefreshingJanuaryPreview ? "Memperbarui preview…" : januaryPreviewError || (isLoadingJanuary ? "Memuat gambar…" : "Belum ada gambar")}</span>
+                      {januaryPreviewError && savedJanuaryPath && !localJanuaryPreview && (
+                        <button type="button" className="admin-monthly-card__retry" onClick={() => void refreshJanuaryPreview(true)} disabled={isRefreshingJanuaryPreview}>
+                          Muat ulang preview
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <div className="admin-monthly-card__controls">
+                  <div className={`admin-cover-picker${isUploadingJanuary ? " admin-cover-picker--disabled" : ""}`}>
+                    <input
+                      ref={januaryInputRef}
+                      id="design-january-file"
+                      className="admin-cover-picker__input"
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/avif"
+                      aria-describedby="january-file-help"
+                      disabled={isUploadingJanuary}
+                      onChange={(event) => {
+                        const file = event.currentTarget.files?.[0] ?? null;
+                        event.currentTarget.value = "";
+                        void selectJanuaryFile(file);
+                      }}
+                    />
+                    <label className="admin-cover-picker__ribbon" htmlFor="design-january-file">
+                      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                        <rect x="3" y="4" width="13" height="16" rx="1.5" />
+                        <circle cx="7.5" cy="9" r="1.5" />
+                        <path d="m4 17 4-4 3 3 2-2 3 3M19 6v7M15.5 9.5h7" />
+                      </svg>
+                      <span>PILIH FILE GAMBAR</span>
+                      <span className="admin-cover-picker__arrow" aria-hidden="true">↗</span>
+                    </label>
+                  </div>
+                  <small className="admin-monthly-card__help" id="january-file-help">JPEG, PNG, WebP, AVIF · Maksimal 10 MB</small>
+                  <span className="admin-monthly-card__filename">{selectedJanuaryFile?.name ?? ""}</span>
+                  <button
+                    className="button button--dark"
+                    type="button"
+                    onClick={() => void uploadJanuaryImage()}
+                    disabled={!selectedJanuaryFile || isUploadingJanuary || isLoadingJanuary}
+                  >
+                    {isUploadingJanuary ? "MENYIMPAN GAMBAR…" : savedJanuaryPath ? "GANTI & SIMPAN GAMBAR" : "SIMPAN GAMBAR"}
+                    <span aria-hidden="true">↗</span>
+                  </button>
+                  <p className="admin-message admin-monthly-card__message" role="status" aria-live="polite">{januaryMessage}</p>
+                </div>
+              </article>
+              <AdminMonthlyImageManager designId={editingId} />
+            </div>
+          </section>
+        )}
+        {editingId && <AdminPromotionalMaterialsPanel key={editingId} designId={editingId} />}
         <div className="admin-design-editor__actions">
           <div className="admin-design-editor__feedback">
             {hasUnsavedChanges && <span className="admin-design-editor__unsaved">Unsaved changes</span>}
             <p className="admin-message" aria-live="polite">{message}</p>
           </div>
-          <button className="button button--dark" type="submit" disabled={isSaving}>
+          <button className="button button--dark" type="submit" disabled={isSaving || isUploadingCover}>
             {isSaving ? "Menyimpan…" : editingId ? "Update design" : "Buat design"} <span aria-hidden="true">↗</span>
           </button>
         </div>
@@ -310,7 +850,7 @@ export function AdminDesignManager() {
 
       <div className="admin-design-list-heading">
         <h3>Design library <span>({total})</span></h3>
-        <button className="admin-text-button" type="button" onClick={startNewDesign}>+ Desain baru</button>
+        <button className="admin-text-button" type="button" onClick={startNewDesign} disabled={isUploadingCover}>+ Desain baru</button>
       </div>
       {isLoading ? <p className="admin-loading">Memuat desain…</p> : designs.length === 0 ? <p className="admin-section__intro">Belum ada desain di halaman ini.</p> : (
         <div className="admin-design-list">
@@ -336,7 +876,7 @@ export function AdminDesignManager() {
                     <option value="hidden">Hidden</option>
                   </select>
                 </label>
-                <button className="admin-text-button" type="button" onClick={() => startEditing(design)}>Edit</button>
+                <button className="admin-text-button" type="button" onClick={() => startEditing(design)} disabled={isUploadingCover}>Edit</button>
                 <button className="admin-text-button admin-text-button--danger" type="button" onClick={() => void deleteDesign(design)}>Hapus</button>
               </div>
             </article>
