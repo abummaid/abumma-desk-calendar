@@ -7,8 +7,12 @@
  * a live Supabase connection.
  *
  * Rules enforced:
- *   - Only items where original path is set AND preview path is null are processed.
- *   - Existing preview paths are never overwritten.
+ *   - Normal mode (force unset): only items whose original path is set AND
+ *     whose preview path is null are processed. Existing previews are never
+ *     overwritten.
+ *   - Force mode: existing previews are regenerated. The new preview is
+ *     uploaded and verified first; the old preview is deleted only after the
+ *     database references the new path. On any failure the old preview stays.
  *   - Original paths and original Storage objects are never modified.
  *   - Design status (published/draft/hidden) is never changed.
  *   - Database is updated only after Storage upload succeeds and is verified.
@@ -66,20 +70,32 @@ export type BackfillSummary = {
  * In dry-run mode all callbacks are ignored; the function classifies the item
  * and returns immediately without any side effects.
  *
+ * In live mode:
+ *   - Without `force`: items whose preview path is already set are skipped
+ *     (existing previews are never overwritten).
+ *   - With `force`: an existing preview is REGENERATED. The new preview is
+ *     uploaded and verified FIRST; only after the database successfully
+ *     references the new path is the old preview deleted (via the injected
+ *     reference-checked cleanup callback). If generation, verification, or
+ *     the database write fails, the old preview remains in place and the
+ *     item is reported as failed — the design never loses its preview.
+ *
  * @param input.slot            Human-readable name for logging ("cover", "january", etc.)
  * @param input.originalPath    Storage path of the original. Must be non-null.
- * @param input.previewPath     Current DB preview path. Must be null to process.
+ * @param input.previewPath     Current DB preview path. Null to process; non-null requires force.
  * @param input.dryRun          When true: classify only, no uploads or DB writes.
+ * @param input.force           When true: regenerate even if a preview already exists.
  * @param input.generateUpload  Calls generateAndUploadPreview; returns new preview path.
  * @param input.verifyPreview   Calls storage.info to confirm the preview object exists.
  * @param input.savePreviewPath Writes the new preview path to DB.
- * @param input.cleanupOrphan   Removes an orphaned preview after DB failure (best-effort).
+ * @param input.cleanupOrphan   Removes an orphaned/unreferenced preview (best-effort).
  */
 export async function processBackfillItem(input: {
   slot: string;
   originalPath: string | null;
   previewPath: string | null;
   dryRun?: boolean;
+  force?: boolean;
   generateUpload: (originalPath: string) => Promise<string>;
   verifyPreview: (previewPath: string) => Promise<boolean>;
   savePreviewPath: (previewPath: string) => Promise<void>;
@@ -90,7 +106,7 @@ export async function processBackfillItem(input: {
     if (!input.originalPath) {
       return { slot: input.slot, status: "missing-original" };
     }
-    if (input.previewPath) {
+    if (input.previewPath && !input.force) {
       return { slot: input.slot, status: "already-exists" };
     }
     return { slot: input.slot, status: "would-process" };
@@ -103,10 +119,14 @@ export async function processBackfillItem(input: {
     return { slot: input.slot, status: "skipped" };
   }
 
-  // Skip: preview already exists — do not overwrite
-  if (input.previewPath) {
+  // Skip: preview already exists and force is not requested — do not overwrite
+  if (input.previewPath && !input.force) {
     return { slot: input.slot, status: "skipped" };
   }
+
+  // In force mode this is the OLD preview, replaced only after the new one is
+  // uploaded, verified, and referenced by the database.
+  const oldPreviewPath = input.previewPath ?? null;
 
   let newPreviewPath: string | null = null;
 
@@ -128,12 +148,21 @@ export async function processBackfillItem(input: {
     try {
       await input.savePreviewPath(newPreviewPath);
     } catch (dbError) {
-      // DB write failed — clean up the orphaned preview upload
+      // DB write failed — clean up the orphaned preview upload. The OLD
+      // preview (if any) remains referenced by the database and is NOT touched.
       await input.cleanupOrphan(newPreviewPath).catch(() => {
         // Cleanup failure is non-fatal; the orphan will remain in Storage
         // but is unreferenced and cannot be served publicly.
       });
       throw dbError;
+    }
+
+    // Database now references the new preview. The old preview (force mode)
+    // is unreferenced — remove it with the reference-checked cleanup callback.
+    // Cleanup failure is non-fatal and reported only in logs; the old object
+    // stays in Storage as an unreferenced orphan that cannot be served.
+    if (oldPreviewPath && oldPreviewPath !== newPreviewPath) {
+      await input.cleanupOrphan(oldPreviewPath).catch(() => {});
     }
 
     return { slot: input.slot, status: "success" };
@@ -159,12 +188,14 @@ export async function processBackfillItem(input: {
  * @param input.slots            All slots to process for this design.
  * @param input.limit            Maximum number of items to actively process.
  * @param input.processedSoFar   Items already processed before this design.
+ * @param input.force            When true, regenerate existing previews too.
  */
 export async function backfillDesign(input: {
   designId: string;
   designCode: string;
   limit: number;
   processedSoFar: number;
+  force?: boolean;
   slots: Array<{
     slot: string;
     originalPath: string | null;
@@ -180,16 +211,17 @@ export async function backfillDesign(input: {
   let processedCount = input.processedSoFar;
 
   for (const slot of input.slots) {
-    // Items that would be skipped (no original or preview already set) do NOT
-    // consume the limit — only items that actually need work are counted.
-    const wouldProcess = slot.originalPath !== null && !slot.previewPath;
+    // Items that would be skipped (no original, or an existing preview without
+    // force) do NOT consume the limit — only items that actually need work
+    // are counted. In force mode an existing preview still needs work.
+    const wouldProcess = slot.originalPath !== null && (!slot.previewPath || input.force === true);
 
     if (wouldProcess && processedCount >= input.limit) {
       items.push({ slot: slot.slot, status: "not-reached" });
       continue;
     }
 
-    const result = await processBackfillItem(slot);
+    const result = await processBackfillItem({ ...slot, force: input.force });
     items.push(result);
 
     if (result.status === "success" || result.status === "failed" || result.status === "would-process") {

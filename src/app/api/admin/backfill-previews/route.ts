@@ -34,11 +34,15 @@ const MAX_LIMIT = 20;
  * Request body (all optional):
  *   {
  *     "dryRun": true,   // classify items without generating; default false
+ *     "force": true,    // regenerate existing previews; default false
  *     "limit": 20       // max items to actively process; default 20, max 20
  *   }
  *
  * To resume after a partial run, call the endpoint again. Already-previewed
  * items are skipped automatically; only remaining items are processed.
+ * With force: true, existing previews are regenerated: the new WebP preview
+ * is uploaded and verified before the database is updated, and the old
+ * preview is deleted only after the new path is referenced.
  *
  * Rules:
  *   - Admin authentication required.
@@ -60,6 +64,10 @@ export async function POST(request: Request) {
 
   const dryRun = isBodyObject && "dryRun" in (body as object)
     ? (body as Record<string, unknown>).dryRun === true
+    : false;
+
+  const force = isBodyObject && "force" in (body as object)
+    ? (body as Record<string, unknown>).force === true
     : false;
 
   let limit = DEFAULT_LIMIT;
@@ -227,6 +235,7 @@ export async function POST(request: Request) {
         designCode: design.design_code,
         limit,
         processedSoFar,
+        force,
         slots,
       });
 
@@ -242,7 +251,7 @@ export async function POST(request: Request) {
   }
 
   return NextResponse.json(
-    { dryRun, limit, designIdFilter, ...summary },
+    { dryRun, force, limit, designIdFilter, ...summary },
     { headers: { "Cache-Control": "no-store" } },
   );
 }

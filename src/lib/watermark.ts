@@ -4,17 +4,24 @@
  * Produces a separate watermarked preview copy of a calendar image.
  * The original buffer is never modified or returned.
  *
- * Watermark specification:
+ * Preview optimization (performance):
+ *   - The preview is downscaled so its longest side is at most 1200 px
+ *     (aspect ratio preserved, never upscaled).
+ *   - The preview is always encoded as WebP at quality 82, regardless of
+ *     the input format, so public pages never serve full-resolution PNGs.
+ *   - Watermark text density scales with the *preview* dimensions, so the
+ *     visible watermark pattern stays consistent with the previous design.
+ *
+ * Watermark specification (unchanged):
  *   - Text: "COPYRIGHT" only. No logo, no brand name.
  *   - Colour: warm grey/taupe #9e9089, opacity 0.18.
  *   - Diagonal repeating pattern at −30°, spacing proportional to image size.
- *   - Font size proportional to the shorter image dimension.
- *   - Output format and dimensions match the input exactly.
+ *   - Font size proportional to the shorter preview dimension.
  */
 
 import sharp from "sharp";
 
-/** MIME types accepted by the generator. */
+/** MIME types accepted as *input* by the generator. */
 const SUPPORTED_MIME_TYPES = new Set([
   "image/jpeg",
   "image/png",
@@ -22,14 +29,19 @@ const SUPPORTED_MIME_TYPES = new Set([
   "image/avif",
 ] as const);
 
-export type SupportedMimeType = "image/jpeg" | "image/png" | "image/webp" | "image/avif";
+export type SupportedInputMimeType = "image/jpeg" | "image/png" | "image/webp" | "image/avif";
+
+/** Longest side of a generated preview, in pixels. */
+export const PREVIEW_MAX_DIMENSION = 1200;
+/** WebP encoding quality for generated previews. */
+export const PREVIEW_WEBP_QUALITY = 82;
 
 /** Result returned when watermark generation succeeds. */
 export type WatermarkResult = {
-  /** Buffer containing the watermarked preview. Never the same reference as the input buffer. */
+  /** Buffer containing the watermarked, resized, WebP-encoded preview. Never the same reference as the input buffer. */
   buffer: Buffer;
-  /** MIME type of the output — always identical to the input mimeType. */
-  mimeType: SupportedMimeType;
+  /** MIME type of the output — always "image/webp". */
+  mimeType: "image/webp";
 };
 
 /**
@@ -47,10 +59,10 @@ function escapeSvg(value: string): string {
 
 /**
  * Build a tiling SVG buffer that contains a diagonal repeating "COPYRIGHT"
- * pattern. The tile is sized proportionally to the image dimensions so that
- * the pattern density looks consistent at all resolutions.
+ * pattern. The tile is sized proportionally to the *preview* dimensions so
+ * that the pattern density stays consistent at every output size.
  *
- * Design constants chosen after visual testing:
+ * Design constants (unchanged from the original specification):
  *   - Font size: 1.4% of the shorter dimension, min 11 px, max 28 px.
  *   - Tile size: 7× font size (governs spacing between repetitions).
  *   - Rotation: −30° diagonal.
@@ -85,12 +97,17 @@ function buildWatermarkSvg(width: number, height: number): Buffer {
 }
 
 /**
- * Generate a watermarked preview copy of a calendar image.
+ * Generate a watermarked, resized, WebP-encoded preview copy of a calendar image.
+ *
+ * Optimization contract:
+ *   - Longest side capped at PREVIEW_MAX_DIMENSION (1200 px), aspect preserved.
+ *   - Smaller inputs are never upscaled.
+ *   - Output is always WebP at PREVIEW_WEBP_QUALITY (82).
  *
  * @param inputBuffer  Raw bytes of the original image. Not modified.
  * @param mimeType     MIME type of the input, e.g. "image/jpeg".
  * @param originalPath Storage path of the original — used only for error messages.
- * @returns            A new buffer (never the input) and the confirmed MIME type.
+ * @returns            A new WebP buffer (never the input) and "image/webp".
  * @throws             An Error if the input is invalid, the format is unsupported,
  *                     or image processing fails. Never returns the original as fallback.
  */
@@ -107,27 +124,25 @@ export async function generateWatermarkedPreview(
     );
   }
 
-  if (!SUPPORTED_MIME_TYPES.has(mimeType as SupportedMimeType)) {
+  if (!SUPPORTED_MIME_TYPES.has(mimeType as SupportedInputMimeType)) {
     throw new Error(
       `Watermark generation failed for "${originalPath}": unsupported MIME type "${mimeType}". ` +
       `Supported: ${[...SUPPORTED_MIME_TYPES].join(", ")}.`,
     );
   }
 
-  const validMimeType = mimeType as SupportedMimeType;
-
   // ── Read metadata ──────────────────────────────────────────────────────────
 
-  let width: number;
-  let height: number;
+  let sourceWidth: number;
+  let sourceHeight: number;
 
   try {
     const metadata = await sharp(inputBuffer).metadata();
     if (!metadata.width || !metadata.height) {
       throw new Error("Image dimensions could not be determined.");
     }
-    width = metadata.width;
-    height = metadata.height;
+    sourceWidth = metadata.width;
+    sourceHeight = metadata.height;
   } catch (cause) {
     throw new Error(
       `Watermark generation failed for "${originalPath}": ` +
@@ -135,36 +150,38 @@ export async function generateWatermarkedPreview(
     );
   }
 
-  // ── Build watermark tile ───────────────────────────────────────────────────
+  // ── Compute preview dimensions ─────────────────────────────────────────────
+  // Cap the longest side at PREVIEW_MAX_DIMENSION (1200 px), preserve the
+  // aspect ratio, and never upscale a smaller original.
 
-  const svgBuffer = buildWatermarkSvg(width, height);
+  const scale = Math.min(1, PREVIEW_MAX_DIMENSION / Math.max(sourceWidth, sourceHeight));
+  const targetWidth = Math.max(1, Math.round(sourceWidth * scale));
+  const targetHeight = Math.max(1, Math.round(sourceHeight * scale));
 
-  // ── Composite and encode ───────────────────────────────────────────────────
+  // ── Build watermark tile for the preview dimensions ────────────────────────
+
+  const svgBuffer = buildWatermarkSvg(targetWidth, targetHeight);
+
+  // ── Resize, composite, and encode as WebP ──────────────────────────────────
 
   let outputBuffer: Buffer;
 
   try {
-    const pipeline = sharp(inputBuffer, { failOn: "truncated" }).withMetadata();
+    const pipeline = sharp(inputBuffer, { failOn: "truncated" })
+      .withMetadata()
+      .resize({
+        width: targetWidth,
+        height: targetHeight,
+        fit: "inside",
+        withoutEnlargement: true,
+      });
 
-    // Composite the SVG tile over the original. tile:true repeats it across
-    // the full canvas. The original pixel data is never written back.
+    // Composite the SVG tile over the resized image. tile:true repeats it
+    // across the full canvas. The original pixel data is never written back.
     pipeline.composite([{ input: svgBuffer, tile: true, blend: "over" }]);
 
-    // Re-encode in the same format as the input.
-    switch (validMimeType) {
-      case "image/jpeg":
-        pipeline.jpeg({ quality: 88, progressive: true });
-        break;
-      case "image/png":
-        pipeline.png({ compressionLevel: 8 });
-        break;
-      case "image/webp":
-        pipeline.webp({ quality: 88 });
-        break;
-      case "image/avif":
-        pipeline.avif({ quality: 60 });
-        break;
-    }
+    // Always encode the preview as WebP at the tuned quality.
+    pipeline.webp({ quality: PREVIEW_WEBP_QUALITY });
 
     outputBuffer = await pipeline.toBuffer();
   } catch (cause) {
@@ -183,5 +200,5 @@ export async function generateWatermarkedPreview(
     );
   }
 
-  return { buffer: outputBuffer, mimeType: validMimeType };
+  return { buffer: outputBuffer, mimeType: "image/webp" };
 }

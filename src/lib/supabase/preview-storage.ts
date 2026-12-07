@@ -26,21 +26,23 @@ type StorageBucketClient = ReturnType<AdminSupabaseClient["storage"]["from"]>;
 const BUCKET = "abumma-calendar-assets";
 
 /**
- * Derive the preview Storage path from an original path by inserting a
- * /previews/ segment before the filename and replacing the UUID with a
- * new unique UUID.
+ * Derive the preview Storage path from an original path. The preview always
+ * uses the .webp extension (the generator encodes WebP exclusively) and is
+ * placed in a /previews/ segment before the filename, with a new unique UUID.
+ *
+ * A new UUID per generation means every regenerated preview gets a fresh
+ * path — browsers can never serve a stale preview from cache, and long
+ * immutable cache headers are safe on the new path.
  *
  * Examples:
  *   designs/{id}/cover/{uuid}.webp          → designs/{id}/cover/previews/{newUuid}.webp
- *   designs/{id}/months/march/{uuid}.jpg    → designs/{id}/months/march/previews/{newUuid}.jpg
- *   designs/{id}/promotional/{uuid}.png     → designs/{id}/promotional/previews/{newUuid}.png
+ *   designs/{id}/months/march/{uuid}.jpg    → designs/{id}/months/march/previews/{newUuid}.webp
+ *   designs/{id}/promotional/{uuid}.png     → designs/{id}/promotional/previews/{newUuid}.webp
  */
 function derivePreviewPath(originalPath: string): string {
   const lastSlash = originalPath.lastIndexOf("/");
   const directory = originalPath.slice(0, lastSlash);
-  const filename = originalPath.slice(lastSlash + 1);
-  const extension = filename.includes(".") ? filename.slice(filename.lastIndexOf(".")) : "";
-  return `${directory}/previews/${randomUUID()}${extension}`;
+  return `${directory}/previews/${randomUUID()}.webp`;
 }
 
 /**
@@ -89,6 +91,10 @@ export async function generateAndUploadPreview(
 
   const { error: uploadError } = await storage.upload(previewPath, previewBuffer, {
     contentType: previewMimeType,
+    // Every (re)generation produces a brand-new UUID path, so the object at a
+    // given preview path never changes content. A long immutable cache header
+    // is therefore safe and lets repeat visits serve from the browser cache.
+    cacheControl: "public, max-age=31536000, immutable",
     upsert: false,
   });
 

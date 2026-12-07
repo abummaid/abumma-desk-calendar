@@ -345,3 +345,145 @@ test("original paths in slots are never mutated during processing", async () => 
   await backfillDesign({ designId, designCode, limit: 10, processedSoFar: 0, slots: [slot] });
   assert.equal(slot.originalPath, originalPathBefore, "originalPath must not be mutated");
 });
+
+// ── processBackfillItem — force mode (regeneration) ──────────────────────────
+
+test("force: existing preview is regenerated, saved, and old preview cleaned after success", async () => {
+  const oldPreview = "designs/.../cover/previews/old.png";
+  const newPreview = "designs/.../cover/previews/new.webp";
+  const calls = [];
+  let cleaned = [];
+  const result = await processBackfillItem({
+    slot: "cover",
+    originalPath,
+    previewPath: oldPreview,
+    force: true,
+    generateUpload: async () => { calls.push("generate"); return newPreview; },
+    verifyPreview: async (pp) => { calls.push("verify"); return pp === newPreview; },
+    savePreviewPath: async (pp) => { calls.push("save:" + pp); },
+    cleanupOrphan: async (pp) => { cleaned.push(pp); },
+  });
+  assert.equal(result.status, "success");
+  assert.deepEqual(calls, ["generate", "verify", "save:" + newPreview], "generate → verify → save order");
+  assert.deepEqual(cleaned, [oldPreview], "old preview must be cleaned up exactly once, after save");
+});
+
+test("force: DB write failure cleans the new preview and retains the old preview", async () => {
+  const oldPreview = "designs/.../cover/previews/old.png";
+  const newPreview = "designs/.../cover/previews/new.webp";
+  let cleaned = [];
+  const result = await processBackfillItem({
+    slot: "cover",
+    originalPath,
+    previewPath: oldPreview,
+    force: true,
+    generateUpload: async () => newPreview,
+    verifyPreview: async () => true,
+    savePreviewPath: async () => { throw new Error("db connection lost"); },
+    cleanupOrphan: async (pp) => { cleaned.push(pp); },
+  });
+  assert.equal(result.status, "failed");
+  assert.deepEqual(cleaned, [newPreview], "only the new (orphaned) preview may be cleaned");
+  assert.ok(result.errorMessage?.includes("db connection lost"));
+});
+
+test("force: verification failure cleans the new preview and retains the old preview", async () => {
+  const oldPreview = "designs/.../cover/previews/old.png";
+  const newPreview = "designs/.../cover/previews/new.webp";
+  let cleaned = [];
+  const result = await processBackfillItem({
+    slot: "cover",
+    originalPath,
+    previewPath: oldPreview,
+    force: true,
+    generateUpload: async () => newPreview,
+    verifyPreview: async () => false,
+    savePreviewPath: async () => { throw new Error("must not be called"); },
+    cleanupOrphan: async (pp) => { cleaned.push(pp); },
+  });
+  assert.equal(result.status, "failed");
+  assert.ok(result.errorMessage?.includes("could not be verified"));
+  assert.deepEqual(cleaned, [newPreview], "only the new upload may be cleaned on verify failure");
+});
+
+test("force: missing original is still skipped", async () => {
+  const result = await processBackfillItem({
+    slot: "cover",
+    originalPath: null,
+    previewPath: "designs/.../cover/previews/old.png",
+    force: true,
+    generateUpload: async () => { throw new Error("must not be called"); },
+    verifyPreview: async () => true,
+    savePreviewPath: async () => {},
+    cleanupOrphan: async () => {},
+  });
+  assert.equal(result.status, "skipped");
+});
+
+test("force: dry-run classifies an existing preview as would-process", async () => {
+  let called = 0;
+  const result = await processBackfillItem({
+    slot: "cover", originalPath, previewPath: "existing.png", dryRun: true, force: true,
+    generateUpload: async () => { called++; return ""; },
+    verifyPreview: async () => { called++; return true; },
+    savePreviewPath: async () => { called++; },
+    cleanupOrphan: async () => { called++; },
+  });
+  assert.equal(result.status, "would-process");
+  assert.equal(called, 0, "no callbacks in dry-run");
+});
+
+test("force: old-preview cleanup failure does not turn a success into a failure", async () => {
+  const result = await processBackfillItem({
+    slot: "cover",
+    originalPath,
+    previewPath: "designs/.../cover/previews/old.png",
+    force: true,
+    generateUpload: async () => "designs/.../cover/previews/new.webp",
+    verifyPreview: async () => true,
+    savePreviewPath: async () => {},
+    cleanupOrphan: async () => { throw new Error("cleanup failed"); },
+  });
+  assert.equal(result.status, "success", "cleanup failure is non-fatal after a committed save");
+});
+
+// ── backfillDesign — force mode ───────────────────────────────────────────────
+
+test("force mode: existing-preview slots are processed and counted against the limit", async () => {
+  const regenerated = [];
+  const makeForceSlot = (slot, previewPath) => ({
+    slot,
+    originalPath: `orig/${slot}.png`,
+    previewPath,
+    generateUpload: async (op) => { regenerated.push(op); return `prev/${slot}.webp`; },
+    verifyPreview: async () => true,
+    savePreviewPath: async () => {},
+    cleanupOrphan: async () => {},
+  });
+  const { result, processedAfter } = await backfillDesign({
+    designId, designCode, limit: 20, processedSoFar: 0, force: true,
+    slots: [
+      makeForceSlot("cover", "prev/old-cover.png"),     // has preview → force processes
+      makeForceSlot("january", null),                     // no preview → processes anyway
+      { ...makeForceSlot("february", null), originalPath: null, previewPath: null,
+        generateUpload: async () => { throw new Error("must not be called"); } }, // null orig → skipped
+    ],
+  });
+  assert.equal(regenerated.length, 2, "cover and january must be regenerated");
+  assert.equal(result.succeeded, 2);
+  assert.equal(result.skipped, 1);
+  assert.equal(result.notReached, 0);
+  assert.equal(processedAfter, 2);
+});
+
+test("non-force mode still skips existing previews after the force feature is added", async () => {
+  const { result } = await backfillDesign({
+    designId, designCode, limit: 20, processedSoFar: 0,
+    slots: [
+      { ...successSlot("cover"), previewPath: "prev/old-cover.png" }, // existing → skipped
+      successSlot("january"),                                        // fresh → processed
+    ],
+  });
+  assert.equal(result.skipped, 1);
+  assert.equal(result.succeeded, 1);
+});
